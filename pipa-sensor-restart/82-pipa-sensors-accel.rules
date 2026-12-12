@@ -1,0 +1,5 @@
+# Tell iio-sensor-proxy that the SDSP fastrpc node also provides the SSC
+# accelerometer. pipa-sensors (81-libssc-xiaomi-pipa.rules) only sets the
+# mount matrix, so without this the proxy reports "No accelerometer".
+# From maakiopus/PKGBUILDs-pipa (commit 8c99b49).
+SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp*", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel"

@@ -1,0 +1,3 @@
+enable hexagonrpcd-sdsp.service
+enable pipa-sensors-suspend.service
+enable pipa-sensors-resume.service
