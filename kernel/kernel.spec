@@ -10,6 +10,7 @@ Source1: %{url}/archive/%{_commit}/linux-pipa-%{_commit}.tar.gz
 Source2: pipa.config
 Patch0: nanosic-hex.patch
 Patch1: pipa-front-camera-rotation.patch
+Patch2: hi846-add-flip-controls.patch
 License: GPL-2.0-only
 
 BuildRequires: kmod, bash, coreutils, tar, git-core, which
@@ -44,6 +45,7 @@ tar -xzf %{SOURCE1}
 cd linux-pipa-%{_commit}
 %patch -P 0 -p1
 %patch -P 1 -p1
+%patch -P 2 -p1
 cp %{SOURCE2} .config
 
 %build

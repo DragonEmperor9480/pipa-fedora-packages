@@ -1,0 +1,175 @@
+From: DragonEmperor9480
+Subject: [PATCH] media: i2c: hi846: add horizontal and vertical flip controls
+
+The Hi-846 can mirror and flip its readout through
+HI846_REG_IMAGE_ORIENTATION (0x000e): bit 0 is the horizontal mirror,
+bit 1 the vertical flip. The driver's mode tables already write 0x0100
+(horizontal mirror on), which stays the unflipped default here.
+
+Expose the bits as V4L2_CID_HFLIP and V4L2_CID_VFLIP, mark them as
+changing the Bayer layout and report the matching media bus code, and
+lock them while streaming. With this, libcamera can correct a sensor
+mounted upside down (rotation = 180) using the sensor flips, so every
+application gets an upright image without software rotation.
+
+Tested on the Xiaomi Pad 6 (pipa) front camera together with
+rotation = <180>: libcamera sets both flips, the image is upright and
+the colours are correct.
+
+The register values are taken from the vendor kernel drivers, which
+all use 0x0000 normal, 0x0100 H mirror, 0x0200 V flip, 0x0300 both:
+- HelloVolla (Volla Phone) hi846_mipi_raw_Sensor.c, set_mirror_flip():
+  https://github.com/HelloVolla/android_kernel_volla_mt6763/blob/master/drivers/misc/mediatek/imgsensor/src/mt6763/hi846_mipi_raw/hi846_mipi_raw_Sensor.c
+- Huawei hi846_ofilm_sensor.c, set_mirror_flip() (documents
+  "bit[1]: V Flip enable, bit[0]: H mirror enable"):
+  https://github.com/R0rt1z2/android_kernel_huawei_franklin/blob/master/drivers/misc/mediatek/imgsensor/src/common/v1_1/hi846_ofilm/hi846_ofilm_sensor.c
+- OnePlus hi846mipiraw_Sensor.c, set_mirror_flip():
+  https://github.com/OnePlusOSS/android_kernel_oneplus_mt6893/blob/master/drivers/misc/mediatek/imgsensor/src/common/v1_1/hi846_mipi_raw_20615/hi846mipiraw_Sensor.c
+---
+diff --git a/drivers/media/i2c/hi846.c b/drivers/media/i2c/hi846.c
+index 0f78b2e6e..36e97f78b 100644
+--- a/drivers/media/i2c/hi846.c
++++ b/drivers/media/i2c/hi846.c
+@@ -1166,6 +1166,8 @@ struct hi846 {
+ 	struct v4l2_ctrl *vblank;
+ 	struct v4l2_ctrl *hblank;
+ 	struct v4l2_ctrl *exposure;
++	struct v4l2_ctrl *hflip;
++	struct v4l2_ctrl *vflip;
+ 
+ 	struct mutex mutex; /* protect cur_mode, streaming and chip access */
+ 	const struct hi846_mode *cur_mode;
+@@ -1181,6 +1183,24 @@ static const struct hi846_datafmt hi846_colour_fmts[] = {
+ 	{ HI846_MEDIA_BUS_FORMAT, V4L2_COLORSPACE_RAW },
+ };
+ 
++/*
++ * Bayer order for each flip state, relative to the driver's default
++ * readout (HI846_REG_IMAGE_ORIENTATION = 0x01, i.e. horizontal mirror on),
++ * which produces GBRG. Indexed by [vflip][hflip].
++ */
++static const u32 hi846_bayer_codes[2][2] = {
++	{ MEDIA_BUS_FMT_SGBRG10_1X10, MEDIA_BUS_FMT_SBGGR10_1X10 },
++	{ MEDIA_BUS_FMT_SRGGB10_1X10, MEDIA_BUS_FMT_SGRBG10_1X10 },
++};
++
++static u32 hi846_get_format_code(struct hi846 *hi846)
++{
++	if (!hi846->hflip || !hi846->vflip)
++		return HI846_MEDIA_BUS_FORMAT;
++
++	return hi846_bayer_codes[hi846->vflip->val][hi846->hflip->val];
++}
++
+ static const struct hi846_datafmt *hi846_find_datafmt(u32 code)
+ {
+ 	unsigned int i;
+@@ -1398,6 +1418,18 @@ static int hi846_set_ctrl(struct v4l2_ctrl *ctrl)
+ 	case V4L2_CID_TEST_PATTERN:
+ 		ret = hi846_test_pattern(hi846, ctrl->val);
+ 		break;
++	case V4L2_CID_HFLIP:
++	case V4L2_CID_VFLIP: {
++		/*
++		 * bit 0: horizontal mirror, bit 1: vertical flip. The default
++		 * readout already has the mirror bit set, so HFLIP toggles it.
++		 */
++		u8 val = (hi846->hflip->val ? 0x00 : 0x01) |
++			 (hi846->vflip->val ? 0x02 : 0x00);
++
++		ret = hi846_write_reg(hi846, HI846_REG_IMAGE_ORIENTATION, val);
++		break;
++	}
+ 
+ 	default:
+ 		ret = -EINVAL;
+@@ -1422,7 +1454,7 @@ static int hi846_init_controls(struct hi846 *hi846)
+ 	struct v4l2_fwnode_device_properties props;
+ 
+ 	ctrl_hdlr = &hi846->ctrl_handler;
+-	ret = v4l2_ctrl_handler_init(ctrl_hdlr, 10);
++	ret = v4l2_ctrl_handler_init(ctrl_hdlr, 12);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -1474,6 +1506,16 @@ static int hi846_init_controls(struct hi846 *hi846)
+ 				     V4L2_CID_TEST_PATTERN,
+ 				     ARRAY_SIZE(hi846_test_pattern_menu) - 1,
+ 				     0, 0, hi846_test_pattern_menu);
++
++	hi846->hflip = v4l2_ctrl_new_std(ctrl_hdlr, &hi846_ctrl_ops,
++					 V4L2_CID_HFLIP, 0, 1, 1, 0);
++	if (hi846->hflip)
++		hi846->hflip->flags |= V4L2_CTRL_FLAG_MODIFY_LAYOUT;
++
++	hi846->vflip = v4l2_ctrl_new_std(ctrl_hdlr, &hi846_ctrl_ops,
++					 V4L2_CID_VFLIP, 0, 1, 1, 0);
++	if (hi846->vflip)
++		hi846->vflip->flags |= V4L2_CTRL_FLAG_MODIFY_LAYOUT;
+ 	if (ctrl_hdlr->error) {
+ 		dev_err(&client->dev, "v4l ctrl handler error: %d\n",
+ 			ctrl_hdlr->error);
+@@ -1589,6 +1631,9 @@ static int hi846_start_streaming(struct hi846 *hi846)
+ 	}
+ 
+ 	hi846->streaming = 1;
++	/* flips change the Bayer order: lock them while streaming */
++	__v4l2_ctrl_grab(hi846->hflip, true);
++	__v4l2_ctrl_grab(hi846->vflip, true);
+ 
+ 	dev_dbg(&client->dev, "%s: started streaming successfully\n", __func__);
+ 
+@@ -1603,6 +1648,8 @@ static void hi846_stop_streaming(struct hi846 *hi846)
+ 		dev_err(&client->dev, "failed to stop stream");
+ 
+ 	hi846->streaming = 0;
++	__v4l2_ctrl_grab(hi846->hflip, false);
++	__v4l2_ctrl_grab(hi846->vflip, false);
+ }
+ 
+ static int hi846_set_stream(struct v4l2_subdev *sd, int enable)
+@@ -1748,7 +1795,7 @@ static int hi846_set_format(struct v4l2_subdev *sd,
+ 
+ 	mf->width = hi846->cur_mode->width;
+ 	mf->height = hi846->cur_mode->height;
+-	mf->code = HI846_MEDIA_BUS_FORMAT;
++	mf->code = hi846_get_format_code(hi846);
+ 	mf->field = V4L2_FIELD_NONE;
+ 
+ 	__v4l2_ctrl_s_ctrl(hi846->link_freq, hi846_get_link_freq_index(hi846));
+@@ -1793,7 +1840,7 @@ static int hi846_get_format(struct v4l2_subdev *sd,
+ 	}
+ 
+ 	mutex_lock(&hi846->mutex);
+-	mf->code        = HI846_MEDIA_BUS_FORMAT;
++	mf->code        = hi846_get_format_code(hi846);
+ 	mf->colorspace  = V4L2_COLORSPACE_RAW;
+ 	mf->field       = V4L2_FIELD_NONE;
+ 	mf->width       = hi846->cur_mode->width;
+@@ -1813,7 +1860,7 @@ static int hi846_enum_mbus_code(struct v4l2_subdev *sd,
+ 	if (code->pad || code->index > 0)
+ 		return -EINVAL;
+ 
+-	code->code = HI846_MEDIA_BUS_FORMAT;
++	code->code = hi846_get_format_code(to_hi846(sd));
+ 
+ 	return 0;
+ }
+@@ -1827,7 +1874,7 @@ static int hi846_enum_frame_size(struct v4l2_subdev *sd,
+ 	if (fse->pad || fse->index >= ARRAY_SIZE(supported_modes))
+ 		return -EINVAL;
+ 
+-	if (fse->code != HI846_MEDIA_BUS_FORMAT) {
++	if (fse->code != hi846_get_format_code(to_hi846(sd))) {
+ 		dev_err(&client->dev, "frame size enum not matching\n");
+ 		return -EINVAL;
+ 	}
+@@ -1884,7 +1931,7 @@ static int hi846_init_state(struct v4l2_subdev *sd,
+ 	mf = v4l2_subdev_state_get_format(sd_state, 0);
+ 
+ 	mutex_lock(&hi846->mutex);
+-	mf->code        = HI846_MEDIA_BUS_FORMAT;
++	mf->code        = hi846_get_format_code(hi846);
+ 	mf->colorspace  = V4L2_COLORSPACE_RAW;
+ 	mf->field       = V4L2_FIELD_NONE;
+ 	mf->width       = hi846->cur_mode->width;
