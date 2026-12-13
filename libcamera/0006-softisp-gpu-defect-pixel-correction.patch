@@ -1,0 +1,123 @@
+From: DragonEmperor9480
+Subject: [PATCH] softisp: gpu: add defect pixel correction to packed Bayer shader
+
+Sensors have hot pixels that the hardware ISP normally hides. The GPU
+debayer showed them as coloured dots, most visible in dim light at high
+gain.
+
+Replace a pixel that is much brighter than all four same-colour
+neighbours with the brightest of them. Neighbours of a hot pixel also
+use its value to interpolate their missing colours, so leave a sample out
+of those averages when it is a clear outlier, to stop the hot value from
+spreading into a coloured blob.
+---
+diff --git a/src/libcamera/shaders/bayer_1x_packed.frag b/src/libcamera/shaders/bayer_1x_packed.frag
+index 0b641a5..c49da34 100644
+--- a/src/libcamera/shaders/bayer_1x_packed.frag
++++ b/src/libcamera/shaders/bayer_1x_packed.frag
+@@ -56,6 +56,46 @@ precision highp float;
+ #error Invalid raw format
+ #endif
+ 
++/*
++ * Defect (hot) pixel correction: a pixel brighter than DPC_RATIO times its
++ * brightest same-colour neighbour plus DPC_OFFSET is replaced by that
++ * neighbour value. This targets isolated stuck-bright pixels, which are most
++ * visible in dark scenes at high gain, while leaving real detail untouched.
++ */
++#define DPC_RATIO	1.6
++#define DPC_OFFSET	0.03
++
++/*
++ * The neighbours of a defect pixel also use its value when interpolating
++ * their missing colours. A neighbour sample is left out of an average when
++ * it exceeds both the other samples of that average and the centre pixel by
++ * DPC_NB_RATIO times plus DPC_NB_OFFSET. The centre pixel has a different
++ * colour, so this test is much stricter to keep real edges intact.
++ */
++#define DPC_NB_RATIO	2.5
++#define DPC_NB_OFFSET	0.05
++
++float dpc_pair(float a, float b, float ref)
++{
++	float lo = min(a, b);
++	float hi = max(a, b);
++
++	return hi > max(lo, ref) * DPC_NB_RATIO + DPC_NB_OFFSET ? lo : (a + b) * 0.5;
++}
++
++float dpc_quad(vec4 d, float ref)
++{
++	float hi = max(max(d.x, d.y), max(d.z, d.w));
++	/* Second largest of the four values */
++	float second = max(min(max(d.x, d.y), max(d.z, d.w)),
++			   max(min(d.x, d.y), min(d.z, d.w)));
++
++	if (hi > max(second, ref) * DPC_NB_RATIO + DPC_NB_OFFSET)
++		return (d.x + d.y + d.z + d.w - hi) / 3.0;
++
++	return (d.x + d.y + d.z + d.w) * 0.25;
++}
++
+ 
+ varying vec2 textureOut;
+ 
+@@ -202,21 +242,43 @@ void main(void)
+ 	#define fetch(x, y) texture2D(tex_y, vec2(x, y)).r
+ 
+ 	float C = texture2D(tex_y, center_bytes).r;
+-	vec4 patterns = vec4(
+-		fetch(center_bytes.x, ycoords[0]),	/* A0: (0,-1) */
+-		fetch(xcoords[0], center_bytes.y),	/* B0: (-1,0) */
+-		fetch(xcoords[0], ycoords[0]),		/* D0: (-1,-1) */
+-		fetch(xcoords[1], ycoords[0]));		/* D1: (1,-1) */
+-	vec4 temp = vec4(
+-		fetch(center_bytes.x, ycoords[1]),	/* A1: (0,1) */
+-		fetch(xcoords[1], center_bytes.y),	/* B1: (1,0) */
+-		fetch(xcoords[1], ycoords[1]),		/* D3: (1,1) */
+-		fetch(xcoords[0], ycoords[1]));		/* D2: (-1,1) */
+-	patterns = (patterns + temp) * 0.5;
+-		/* .x = (A0 + A1) / 2.0, .y = (B0 + B1) / 2.0 */
+-		/* .z = (D0 + D3) / 2.0, .w = (D1 + D2) / 2.0 */
+-	patterns.w = (patterns.z + patterns.w) * 0.5;
+-	patterns.z = (patterns.x + patterns.y) * 0.5;
++
++	/*
++	 * Same-colour neighbours are two pixels away in each direction. The
++	 * byte offset of a pixel in the packed line is computed from its
++	 * index the same way as for the centre pixel.
++	 */
++	{
++		float xl = floor(BPP * (center_pixel.x - 2.0) + 0.02) * tex_step.x;
++		float xr = floor(BPP * (center_pixel.x + 2.0) + 0.02) * tex_step.x;
++		float yu = center_bytes.y - 2.0 * tex_step.y;
++		float yd = center_bytes.y + 2.0 * tex_step.y;
++		float n = max(max(fetch(xl, center_bytes.y), fetch(xr, center_bytes.y)),
++			      max(fetch(center_bytes.x, yu), fetch(center_bytes.x, yd)));
++		if (C > n * DPC_RATIO + DPC_OFFSET)
++			C = n;
++	}
++
++	float A0 = fetch(center_bytes.x, ycoords[0]);	/* (0,-1) */
++	float B0 = fetch(xcoords[0], center_bytes.y);	/* (-1,0) */
++	float D0 = fetch(xcoords[0], ycoords[0]);	/* (-1,-1) */
++	float D1 = fetch(xcoords[1], ycoords[0]);	/* (1,-1) */
++	float A1 = fetch(center_bytes.x, ycoords[1]);	/* (0,1) */
++	float B1 = fetch(xcoords[1], center_bytes.y);	/* (1,0) */
++	float D3 = fetch(xcoords[1], ycoords[1]);	/* (1,1) */
++	float D2 = fetch(xcoords[0], ycoords[1]);	/* (-1,1) */
++
++	/*
++	 * patterns.x = (A0 + A1) / 2.0, patterns.y = (B0 + B1) / 2.0,
++	 * patterns.z = (A0 + A1 + B0 + B1) / 4.0,
++	 * patterns.w = (D0 + D1 + D2 + D3) / 4.0, leaving out a defect
++	 * neighbour.
++	 */
++	vec4 patterns;
++	patterns.x = dpc_pair(A0, A1, C);
++	patterns.y = dpc_pair(B0, B1, C);
++	patterns.z = dpc_quad(vec4(A0, A1, B0, B1), C);
++	patterns.w = dpc_quad(vec4(D0, D1, D2, D3), C);
+ 
+ 	rgb = even_col ?
+ 		(even_row ?

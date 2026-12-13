@@ -1,0 +1,58 @@
+From: DragonEmperor9480
+Subject: [PATCH] ipa: libipa: camera_sensor_helper: add hi846 and ov13b10
+
+Add sensor helpers for the Hynix Hi-846 and OmniVision OV13B10 (the front
+and rear cameras of the Xiaomi Pad 6). Without a helper the simple IPA
+treats the raw gain code as the gain, so exposure and gain are balanced
+wrongly and the black level is not known.
+
+- hi846: gain = 1 + code / 16 (vendor drivers: reg = gain / 4 - 16, 1x = 64)
+- ov13b10: gain = code / 128 (0x80 = 1x)
+- Both have a 10-bit black level of 64 (4096 in 16 bits).
+---
+diff --git a/src/ipa/libipa/camera_sensor_helper.cpp b/src/ipa/libipa/camera_sensor_helper.cpp
+index 9457d62..d3224f9 100644
+--- a/src/ipa/libipa/camera_sensor_helper.cpp
++++ b/src/ipa/libipa/camera_sensor_helper.cpp
+@@ -520,6 +520,22 @@ public:
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("gc08a3", CameraSensorHelperGc08a3)
+ 
++class CameraSensorHelperHi846 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperHi846()
++	{
++		/*
++		 * Analogue gain is 1 + code / 16 (code 0 to 240, 1x to 16x), as
++		 * programmed by the vendor drivers: reg = gain / 4 - 16 with
++		 * 1x = 64.
++		 */
++		blackLevel_ = 4096;
++		gain_ = AnalogueGainLinear{ 1, 16, 0, 16 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("hi846", CameraSensorHelperHi846)
++
+ class CameraSensorHelperHm1246 : public CameraSensorHelper
+ {
+ public:
+@@ -688,6 +704,18 @@ public:
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("ov08x40", CameraSensorHelperOv08x40)
+ 
++class CameraSensorHelperOv13b10 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperOv13b10()
++	{
++		/* Analogue gain is code / 128 (0x80 = 1x to 0x7c0 = 15.5x). */
++		blackLevel_ = 4096;
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 128 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("ov13b10", CameraSensorHelperOv13b10)
++
+ class CameraSensorHelperOv2685 : public CameraSensorHelper
+ {
+ public:
