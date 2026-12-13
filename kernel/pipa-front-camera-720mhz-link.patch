@@ -1,0 +1,19 @@
+From: DragonEmperor9480
+Subject: [PATCH] arm64: dts: qcom: pipa: allow 720 MHz link for the front camera
+
+The hi846 full-resolution 3264x2448 mode runs its 2-lane MIPI link at
+720 MHz. Add the frequency to the endpoint so the driver offers the mode.
+---
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-xiaomi-pipa.dts b/arch/arm64/boot/dts/qcom/sm8250-xiaomi-pipa.dts
+index 0fa4366..cd46e32 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-xiaomi-pipa.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-xiaomi-pipa.dts
+@@ -688,7 +688,7 @@
+ 			camera_hi846_ep: endpoint {
+ 				data-lanes = <1 2>;
+ 				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+-				link-frequencies = /bits/ 64 <80000000 200000000>;
++				link-frequencies = /bits/ 64 <80000000 200000000 720000000>;
+ 				remote-endpoint = <&csiphy4_ep>;
+ 			};
+ 		};

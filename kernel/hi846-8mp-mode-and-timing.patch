@@ -1,0 +1,204 @@
+From: DragonEmperor9480
+Subject: [PATCH] media: i2c: hi846: add 3264x2448 mode and fix timing
+
+Add the full-resolution 3264x2448 30 fps mode on a 2-lane, 720 MHz link,
+with register values from the Xiaomi Pad 6 (pipa) camera module tables.
+Until now the largest 2-lane mode was the binned 1632x1224.
+
+Also fix the sensor timing that userspace sees in that mode:
+- Its pixel array runs at 288 MHz (line length 3800 x frame length 2526 x
+  30 fps). Report that as V4L2_CID_PIXEL_RATE and use it for the frame
+  length, instead of a value derived from the MIPI link frequency. The
+  pixel rate control was created with min = max = the rate for the first
+  link frequency (32 MHz), so it never followed mode changes, and
+  libcamera computed a line time about 9 times too long. With the right
+  line time, flicker avoidance can keep the exposure at whole multiples
+  of the mains flicker period.
+- Allow analogue gain in single steps instead of steps of 8, so the gain
+  can be adjusted smoothly. The gain is 1 + code / 16.
+
+The smaller modes keep the PLL setting of the init table and run at a
+different, not yet measured pixel clock, but report 288 MHz too. Flicker
+avoidance is therefore only correct in the 3264x2448 mode, which libcamera
+picks for normal use. Tested on the tablet: flicker gone in 3264x2448,
+still present in 1632x1224.
+
+The MIPI receiver reads V4L2_CID_LINK_FREQ, so it is not affected by the
+pixel rate change.
+---
+diff --git a/drivers/media/i2c/hi846.c b/drivers/media/i2c/hi846.c
+index 36e97f7..e924f5c 100644
+--- a/drivers/media/i2c/hi846.c
++++ b/drivers/media/i2c/hi846.c
+@@ -25,6 +25,8 @@
+ /* Horizontal timing */
+ #define HI846_REG_LLP			0x0008
+ #define HI846_LINE_LENGTH		3800
++/* Internal pixel clock: LLP 3800 x FLL 2526 x 30 fps */
++#define HI846_PIXEL_CLOCK		288000000
+ 
+ #define HI846_REG_BINNING_MODE		0x000c
+ 
+@@ -67,7 +69,7 @@
+ #define HI846_REG_ANALOG_GAIN		0x0077
+ #define HI846_ANAL_GAIN_MIN		0
+ #define HI846_ANAL_GAIN_MAX		240
+-#define HI846_ANAL_GAIN_STEP		8
++#define HI846_ANAL_GAIN_STEP		1
+ 
+ /* Digital gain controls from sensor */
+ #define HI846_REG_MWB_GR_GAIN_H		0x0078
+@@ -1008,6 +1010,71 @@ static const struct hi846_reg mode_1632x1224_mipi_2lane[] = {
+ 	{HI846_REG_TG_ENABLE,			0x0100},
+ };
+ 
++/*
++ * Full resolution, no binning, 2 lanes. Register values from the Xiaomi Pad 6
++ * (pipa) camera module configuration, which runs the sensor from a 19.2 MHz
++ * clock with a 288 MHz pixel clock and a 720 MHz link.
++ */
++static const struct hi846_reg mode_3264x2448_config[] = {
++	{HI846_REG_MODE_SELECT,			0x0000},
++	{HI846_REG_Y_ODD_INC_FOBP,		0x1111},
++	{HI846_REG_Y_ODD_INC_VACT,		0x1111},
++	{HI846_REG_Y_ADDR_START_VACT_H,		0x0040},
++	{HI846_REG_Y_ADDR_END_VACT_H,		0x09cf},
++	{HI846_REG_UNKNOWN_005C,		0x2101},
++	{HI846_REG_FLL,				0x09de},
++	{HI846_REG_LLP,				0x0ed8},
++	{HI846_REG_BINNING_MODE,		0x0022},
++	{HI846_REG_HBIN_MODE,			0x0000},
++	{HI846_REG_UNKNOWN_0A24,		0x0000},
++	{HI846_REG_X_START_H,			0x0000},
++	{HI846_REG_X_OUTPUT_SIZE_H,		0x0cc0},
++	{HI846_REG_Y_OUTPUT_SIZE_H,		0x0990},
++	{HI846_REG_EXPOSURE,			0x09d8},
++
++	/* For OTP */
++	{HI846_REG_UNKNOWN_021C,		0x0001},
++
++	{HI846_REG_ISP_EN_H,			0x014a},
++	{HI846_REG_UNKNOWN_0418,		0x0000},
++	{0x0128,				0x0028},
++	{HI846_REG_UNKNOWN_012A,		0xffff},
++	{HI846_REG_X_ADDR_START_HACT_H,		0x0046},
++	{HI846_REG_X_ADDR_END_HACT_H,		0x0376},
++	{0x012c,				0x0020},
++	{0x012e,				0xffff},
++	{0x0124,				0x0040},
++	{0x0126,				0x0378},
++	{HI846_REG_UNKNOWN_0B02,		0xe04d},
++	{HI846_REG_UNKNOWN_0B10,		0x6821},
++	{HI846_REG_UNKNOWN_0B12,		0x0120},
++	{HI846_REG_UNKNOWN_0B14,		0x0001},
++	{HI846_REG_UNKNOWN_2008,		0x38fd},
++	{HI846_REG_UNKNOWN_326E,		0x0000},
++	{0x0710,				0x09b0},
++};
++
++static const struct hi846_reg mode_3264x2448_mipi_2lane[] = {
++	{HI846_REG_UNKNOWN_0900,		0x0320},
++	{HI846_REG_MIPI_TX_OP_MODE,		0xc31a},
++	{HI846_REG_UNKNOWN_0914,		0xc109},
++	{HI846_REG_TCLK_PREPARE,		0x061a},
++	{HI846_REG_UNKNOWN_0918,		0x0306},
++	{HI846_REG_THS_ZERO,			0x0b09},
++	{HI846_REG_TCLK_POST,			0x0c07},
++	{HI846_REG_UNKNOWN_091E,		0x0a00},
++	{HI846_REG_UNKNOWN_090C,		0x042a},
++	{HI846_REG_UNKNOWN_090E,		0x005b},
++	{HI846_REG_UNKNOWN_0954,		0x0089},
++	{HI846_REG_UNKNOWN_0956,		0x0000},
++	{HI846_REG_UNKNOWN_0958,		0xca00},
++	{HI846_REG_UNKNOWN_095A,		0x9240},
++	{HI846_REG_PLL_CFG_RAMP1_H,		0x0396},
++	{HI846_REG_PLL_CFG_MIPI1_H,		0x0396},
++	{HI846_REG_PLL_CFG_MIPI2_H,		0x0024},
++	{HI846_REG_TG_ENABLE,			0x0100},
++};
++
+ static const struct hi846_reg mode_1632x1224_mipi_4lane[] = {
+ 	{HI846_REG_UNKNOWN_0900,		0x0300},
+ 	{HI846_REG_MIPI_TX_OP_MODE,		0xc319},
+@@ -1042,9 +1109,11 @@ static const char * const hi846_test_pattern_menu[] = {
+ 
+ #define FREQ_INDEX_640	0
+ #define FREQ_INDEX_1280	1
++#define FREQ_INDEX_3264	2
+ static const s64 hi846_link_freqs[] = {
+ 	[FREQ_INDEX_640] = 80000000,
+ 	[FREQ_INDEX_1280] = 200000000,
++	[FREQ_INDEX_3264] = 720000000,
+ };
+ 
+ static const struct hi846_reg_list hi846_init_regs_list_2lane = {
+@@ -1134,6 +1203,31 @@ static const struct hi846_mode supported_modes[] = {
+ 			.width = 1632 * 2,
+ 			.height = 1224 * 2,
+ 		},
++	},
++	{
++		.width = 3264,
++		.height = 2448,
++		.link_freq_index = FREQ_INDEX_3264,
++		.fps = 30,
++		.frame_len = 2526,
++		.llp = HI846_LINE_LENGTH,
++		.reg_list_config = {
++			.num_of_regs = ARRAY_SIZE(mode_3264x2448_config),
++			.regs = mode_3264x2448_config,
++		},
++		.reg_list_2lane = {
++			.num_of_regs = ARRAY_SIZE(mode_3264x2448_mipi_2lane),
++			.regs = mode_3264x2448_mipi_2lane,
++		},
++		.reg_list_4lane = {
++			.num_of_regs = 0,
++		},
++		.crop = {
++			.left = 0x0,
++			.top = 0x0,
++			.width = 3264,
++			.height = 2448,
++		},
+ 	}
+ };
+ 
+@@ -1226,12 +1320,14 @@ static u64 hi846_get_link_freq(struct hi846 *hi846)
+ 
+ static u64 hi846_calc_pixel_rate(struct hi846 *hi846)
+ {
+-	u64 link_freq = hi846_get_link_freq(hi846);
+-	u64 pixel_rate = link_freq * 2 * hi846->nr_lanes;
+-
+-	do_div(pixel_rate, HI846_RGB_DEPTH);
+-
+-	return pixel_rate;
++	/*
++	 * Pixel array clock of the 3264x2448 mode, which programs its own PLL
++	 * (line length 3800 x frame length 2526 x 30 fps). It does not depend
++	 * on the MIPI link frequency. Userspace derives the line time from it.
++	 * TODO: The other modes keep the PLL setting of the init table, whose
++	 * pixel clock has not been measured; they report this value too.
++	 */
++	return HI846_PIXEL_CLOCK;
+ }
+ 
+ static int hi846_read_reg(struct hi846 *hi846, u16 reg, u8 *val)
+@@ -1547,13 +1643,13 @@ static int hi846_set_video_mode(struct hi846 *hi846, int fps)
+ 	u64 frame_length;
+ 	int ret = 0;
+ 	int dummy_lines;
+-	u64 link_freq = hi846_get_link_freq(hi846);
++	u64 pixel_clock = HI846_PIXEL_CLOCK;
+ 
+ 	dev_dbg(&client->dev, "%s: link freq: %llu\n", __func__,
+ 		hi846_get_link_freq(hi846));
+ 
+-	do_div(link_freq, fps);
+-	frame_length = link_freq;
++	do_div(pixel_clock, fps);
++	frame_length = pixel_clock;
+ 	do_div(frame_length, HI846_LINE_LENGTH);
+ 
+ 	dummy_lines = (frame_length > hi846->cur_mode->frame_len) ?
