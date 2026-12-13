@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DragonEmperor9480 <amruteshnaregal1234@gmail.com>
+Date: Sun, 13 Dec 2026 20:05:38 +0530
+Subject: [PATCH] iio-sensor-proxy.c: broadcast changes of the Has* properties
+
+PropertiesChanged signals are only sent to clients that claimed a
+sensor. A client that only reads the Has* properties never learns about
+a sensor that appears after it asked.
+
+On the Xiaomi Pad 6 the SSC accelerometer appears about 45 seconds after
+iio-sensor-proxy starts, once hexagonrpcd has loaded the sensor
+registry. KWin reads HasAccelerometer when the service appears and only
+claims the accelerometer while auto-rotation is enabled. With rotation
+set to manual it gets false at login and is never told about the
+change, so it reports the panel as unable to auto-rotate and the
+Automatic option disappears from the display settings.
+
+Broadcast the Has* properties whenever they are sent, in addition to
+the per-client signals, so every client sees the change.
+---
+ src/iio-sensor-proxy.c | 62 ++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 62 insertions(+)
+
+diff --git a/src/iio-sensor-proxy.c b/src/iio-sensor-proxy.c
+index 602dddc..076e834 100644
+--- a/src/iio-sensor-proxy.c
++++ b/src/iio-sensor-proxy.c
+@@ -336,6 +336,66 @@ send_dbus_event_for_client (SensorData     *data,
+ 				       props_changed, NULL);
+ }
+ 
++static void
++broadcast_has_properties (SensorData     *data,
++			  PropertiesMask  mask)
++{
++	GVariantBuilder props_builder;
++	gboolean have_props = FALSE;
++
++	/* The Has* properties are not limited to clients that claimed a
++	 * sensor. A client that only reads them, like a compositor deciding
++	 * whether to offer auto-rotation, would otherwise never learn about
++	 * a sensor that appears after it asked. */
++	if (mask & PROP_ALL_COMPASS) {
++		if (!(mask & PROP_HAS_COMPASS))
++			return;
++		g_variant_builder_init (&props_builder, G_VARIANT_TYPE ("a{sv}"));
++		g_variant_builder_add (&props_builder, "{sv}", "HasCompass",
++				       g_variant_new_boolean (driver_type_exists (data, DRIVER_TYPE_COMPASS)));
++		g_dbus_connection_emit_signal (data->connection, NULL,
++					       SENSOR_PROXY_COMPASS_DBUS_PATH,
++					       "org.freedesktop.DBus.Properties",
++					       "PropertiesChanged",
++					       g_variant_new ("(s@a{sv}@as)", SENSOR_PROXY_COMPASS_IFACE_NAME,
++							      g_variant_builder_end (&props_builder),
++							      g_variant_new_strv (NULL, 0)),
++					       NULL);
++		return;
++	}
++
++	g_variant_builder_init (&props_builder, G_VARIANT_TYPE ("a{sv}"));
++	if (mask & PROP_HAS_ACCELEROMETER) {
++		g_variant_builder_add (&props_builder, "{sv}", "HasAccelerometer",
++				       g_variant_new_boolean (driver_type_exists (data, DRIVER_TYPE_ACCEL)));
++		have_props = TRUE;
++	}
++	if (mask & PROP_HAS_AMBIENT_LIGHT) {
++		g_variant_builder_add (&props_builder, "{sv}", "HasAmbientLight",
++				       g_variant_new_boolean (driver_type_exists (data, DRIVER_TYPE_LIGHT)));
++		have_props = TRUE;
++	}
++	if (mask & PROP_HAS_PROXIMITY) {
++		g_variant_builder_add (&props_builder, "{sv}", "HasProximity",
++				       g_variant_new_boolean (driver_type_exists (data, DRIVER_TYPE_PROXIMITY)));
++		have_props = TRUE;
++	}
++
++	if (!have_props) {
++		g_variant_builder_clear (&props_builder);
++		return;
++	}
++
++	g_dbus_connection_emit_signal (data->connection, NULL,
++				       SENSOR_PROXY_DBUS_PATH,
++				       "org.freedesktop.DBus.Properties",
++				       "PropertiesChanged",
++				       g_variant_new ("(s@a{sv}@as)", SENSOR_PROXY_IFACE_NAME,
++						      g_variant_builder_end (&props_builder),
++						      g_variant_new_strv (NULL, 0)),
++				       NULL);
++}
++
+ static void
+ send_dbus_event (SensorData     *data,
+ 		 PropertiesMask  mask)
+@@ -349,6 +409,8 @@ send_dbus_event (SensorData     *data,
+ 	g_assert (data->connection);
+ 	g_assert ((mask & PROP_ALL) == 0 || (mask & PROP_ALL_COMPASS) == 0);
+ 
++	broadcast_has_properties (data, mask);
++
+ 	/* Make a list of the events each client for each sensor
+ 	 * is interested in */
+ 	ht = g_hash_table_new (g_str_hash, g_str_equal);
+-- 
+2.56.1
+

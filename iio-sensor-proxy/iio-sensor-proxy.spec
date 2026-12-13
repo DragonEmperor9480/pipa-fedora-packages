@@ -2,12 +2,14 @@
 # Patch0002 is the pipa SSC claim-race fix by Hemanth Nandipati (maakiopus),
 # from https://github.com/maakiopus/PKGBUILDs-pipa (commits 92ac0fe, e0279c5, 2f0e2f1):
 # without it the accelerometer stays at orientation 'undefined' and auto-rotate is dead.
+# Patch0003 broadcasts changes of the Has* properties, so KWin notices the
+# accelerometer that appears late at boot even when auto-rotation is set to manual.
 
 %global commit 0085ddf8ecb173a1c5fcf2344aa40e561125354f
 
 Name:           iio-sensor-proxy
 Version:        3.9
-Release:        1.pipa1
+Release:        1.pipa2
 Summary:        IIO accelerometer sensor to input device proxy
 
 # tests/unittest_inspector.py is LGPL-2.1-or-later but it is not packaged
@@ -17,6 +19,7 @@ Source0:        %{url}/-/archive/%{commit}/%{name}-%{commit}.tar.gz
 
 Patch0001:      0001-WIP-iio-sensor-proxy.c-Do-not-exit-based-on-sensor-e.patch
 Patch0002:      0002-enable-claimed-sensors-on-open.patch
+Patch0003:      0003-broadcast-changes-of-the-Has-properties.patch
 
 BuildRequires:  meson
 BuildRequires:  gcc
