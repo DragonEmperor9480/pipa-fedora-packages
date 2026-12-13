@@ -1,0 +1,20 @@
+From: DragonEmperor9480
+Subject: [PATCH] arm64: dts: qcom: pipa: allow HBR3 on the DisplayPort output
+
+Without link-frequencies the msm DP driver caps the link at HBR2. With the
+two lanes available in USB-C alt mode that limits external displays to
+4K at 30 Hz. The SoC supports HBR3, so allow it, which makes 4K at 60 Hz
+possible.
+---
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-xiaomi-pipa.dts b/arch/arm64/boot/dts/qcom/sm8250-xiaomi-pipa.dts
+index 78e53f5fe..e6f5250c1 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-xiaomi-pipa.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-xiaomi-pipa.dts
+@@ -729,6 +729,7 @@ &mdss_dp {
+ 
+ &mdss_dp_out {
+ 	data-lanes = <0 1>;
++	link-frequencies = /bits/ 64 <1620000000 2700000000 5400000000 8100000000>;
+ 	remote-endpoint = <&usb_1_qmpphy_dp_in>;
+ };
+ 
