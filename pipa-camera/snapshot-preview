@@ -1,0 +1,10 @@
+#!/bin/bash
+# Only this Snapshot instance opts into the immediate GTK preview.
+set -eu
+dir="/usr/libexec/pipa-camera/gst-preview"
+if [[ -r "$dir/libgstpipapreview.so" ]]; then
+    paths=${GST_PLUGIN_PATH_1_0:-${GST_PLUGIN_PATH:-}}
+    export GST_PLUGIN_PATH_1_0="$dir${paths:+:$paths}"
+    export GST_TRACERS="pipapreview${GST_TRACERS:+;$GST_TRACERS}"
+fi
+exec /usr/bin/snapshot "$@"

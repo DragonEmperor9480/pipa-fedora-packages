@@ -1,0 +1,16 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+export GDK_BACKEND=wayland
+exec 9<>/dev/media0
+flock -n 9 || { notify-send "Pipa Camera" "Camera is busy"; exit 1; }
+side=${1:-front}
+while true; do
+    nodes=$(./route "$side") || { notify-send "Pipa Camera" "Unable to configure the camera. Close other camera apps and retry."; exit 1; }
+    read -r sensor video <<<"$nodes"
+    rc=0
+    ./pipa "$side" "$sensor" "$video" "${2:-0}" || rc=$?
+    if [[ $rc != 0 && $rc != 42 ]]; then notify-send "Pipa Camera" "Capture failed. Close other camera apps and retry."; fi
+    [[ $rc == 42 ]] || exit "$rc"
+    if [[ $side == front ]]; then side=rear; else side=front; fi
+done

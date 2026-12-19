@@ -1,0 +1,22 @@
+#!/bin/bash
+# Pipa CAMSS routing. Caller holds /dev/media0 for the duration of capture.
+set -eu
+cd "$(dirname "$0")"
+if [[ $1 = front ]]; then
+    name=hi846; phy=4; other=1; bus=SGBRG10_1X10; size=3264x2448; pix=pGAA
+else
+    name=ov13b10; phy=1; other=4; bus=SGRBG10_1X10; size=4208x3120; pix=pgAA
+fi
+sensor=$(media-ctl -p |sed -n "s/^- entity [0-9]*: \\($name [^ ]*\\) (.*/\\1/p")
+test -n "$sensor"
+dev=$(media-ctl -e "$sensor")
+video=$(media-ctl -e msm_vfe0_video0)
+media-ctl -l "\"msm_csiphy$other\":1 -> \"msm_csid0\":0 [0]"
+media-ctl -l "\"msm_csiphy$phy\":1 -> \"msm_csid0\":0 [1]"
+media-ctl -l '"msm_csid0":1 -> "msm_vfe0_rdi0":0 [1]'
+v4l2-ctl -d "$dev" -c horizontal_flip=0,vertical_flip=0
+for part in "$sensor" "msm_csiphy$phy" msm_csid0 msm_vfe0_rdi0; do
+    media-ctl -V "\"$part\":0 [fmt:$bus/$size field:none]"
+done
+v4l2-ctl -d "$video" --set-fmt-video="width=${size%x*},height=${size#*x},pixelformat=$pix"
+echo "$dev $video"

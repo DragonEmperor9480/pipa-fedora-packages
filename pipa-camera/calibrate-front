@@ -1,0 +1,23 @@
+#!/bin/bash
+# Cover the front lens completely before running this manually.
+set -euo pipefail
+cd "$(dirname "$0")"
+exec 9<>/dev/media0
+flock -n 9 || { echo "Close the camera first" >&2; exit 1; }
+nodes=$(./route front)
+read -r sensor video <<<"$nodes"
+ctl(){ v4l2-ctl -d "$sensor" "$@"; }
+v4l2-ctl -d "$video" -V |grep -Eq 'Bytes per Line *: 4080$'
+restore=$(ctl -C exposure,analogue_gain|sed 's/: /=/'|paste -sd,)
+dest="${XDG_CONFIG_HOME:-$HOME/.config}/pipa-camera"
+mkdir -p "$dest"
+umask 077
+tmp=$(mktemp -d "$dest/.front-map.XXXXXX")
+trap 'ctl -c "$restore"; rm -f "$tmp"/run* "$tmp"/map; rmdir "$tmp"' EXIT
+ctl -c exposure=2274,analogue_gain=240
+for run in 1 2 3; do
+    timeout 12 v4l2-ctl -d "$video" --stream-mmap=4 --stream-count=24 --stream-to=- | ./dark-map >"$tmp/run$run"
+done
+sort "$tmp"/run* | uniq -c | awk '$1>=2 {print $2,$3}' | sort -k2,2n -k1,1n >"$tmp/map"
+test "$(wc -l <"$tmp/map")" -le 4096
+mv "$tmp/map" "$dest/hi846.map"

@@ -1,0 +1,13 @@
+[Unit]
+Description=Pipa %i camera for PipeWire
+After=pipewire.service wireplumber.service
+PartOf=graphical-session.target
+
+[Service]
+WorkingDirectory=/usr/libexec/pipa-camera
+ExecStart=/usr/libexec/pipa-camera/pipa-source %i
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

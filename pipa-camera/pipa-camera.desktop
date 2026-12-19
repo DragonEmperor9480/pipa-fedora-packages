@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Pipa Camera
+Comment=Take photos with the front and rear cameras
+Exec=/usr/libexec/pipa-camera/start
+Icon=camera-photo
+StartupWMClass=pipa-camera
+Terminal=false
+Categories=Graphics;Photography;
